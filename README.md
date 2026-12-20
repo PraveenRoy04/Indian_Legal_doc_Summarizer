@@ -1,75 +1,83 @@
 # Indian Legal Document Summarizer
-![image](https://github.com/user-attachments/assets/545bd0c6-bcec-4d2a-99a0-22666219eba2)
 
-## Overview
-The **Indian Legal Document Summarizer** is a web-based application built using Streamlit that extracts and summarizes legal documents in PDF format. The tool leverages the **Facebook BART Large CNN** model from Hugging Face for text summarization, ensuring concise and meaningful summaries of lengthy legal texts.
+A Streamlit web app that reads a legal PDF (a judgment, agreement, legal notice or act) and writes a short, readable summary with the **BART** summarisation model. It runs locally and needs no API key.
+
+![Screenshot](docs/screenshot.jpg)
+
+> For understanding documents faster. It is not legal advice: always read the original document.
 
 ## Features
-- **PDF Upload**: Users can upload legal documents in PDF format.
-- **Text Extraction**: Extracts text from PDFs using `pdfplumber`.
-- **AI-Powered Summarization**: Utilizes the Hugging Face `facebook/bart-large-cnn` model to generate concise summaries.
-- **Downloadable Summary**: Users can download the generated summary as a text file.
-- **Interactive UI**: A professional and user-friendly interface powered by Streamlit.
 
-## Installation
-### Prerequisites
-Ensure you have Python installed (preferably 3.8 or above). Then, install the required dependencies.
+- Upload a PDF, or try the included **fictional sample rental agreement**
+- **Handles long documents:** text is split into sections that fit the model, each is summarised, then the section summaries are combined (map-reduce)
+- Three summary lengths: Short, Medium, Detailed
+- Shows the extracted text and the document size in tokens
+- One-click download of the summary as a `.txt` file
+- Clear messages for scanned PDFs without a text layer
+- Runs on CPU, and uses a GPU automatically if available
 
-```sh
+## Quick start
+
+```bash
+git clone https://github.com/PraveenRoy04/Indian_Legal_doc_Summarizer.git
+cd Indian_Legal_doc_Summarizer
+python -m venv .venv
+# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
+streamlit run app.py
 ```
 
-### Required Dependencies
-Below are the major dependencies used in this project:
-- `streamlit`
-- `pdfplumber`
-- `transformers`
-- `python-dotenv`
+Open <http://localhost:8501>. The first summary downloads the model (about 1.6 GB) and is slower. After that, a 2–3 page document takes under a minute on a typical laptop CPU.
 
-Alternatively, you can install them individually using:
+### Optional settings
 
-```sh
-pip install streamlit pdfplumber transformers python-dotenv
+Copy `.env.example` to `.env` only if you want to change something:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SUMMARY_MODEL` | `facebook/bart-large-cnn` | any Hugging Face seq2seq summarisation model, e.g. `sshleifer/distilbart-cnn-12-6` (smaller, faster) |
+| `HF_TOKEN` | not set | only for higher Hugging Face download rate limits |
+
+## How it works
+
+1. **Extract:** `pdfplumber` reads the text of every page. Broken lines and hyphenated words are joined.
+2. **Split:** the text is tokenised and cut into sections of 900 tokens, because BART reads at most 1,024 tokens at a time.
+3. **Summarise each section** with beam search.
+4. **Combine:** if there was more than one section, the section summaries are summarised again into one final summary.
+
+The logic is in `summarizer.py` and the interface in `app.py`.
+
+## Run the tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
 ```
 
-## Usage
-1. Clone this repository:
-   ```sh
-   git clone https://github.com/yourusername/Indian-Legal-Document-Summarizer.git
-   cd Indian-Legal-Document-Summarizer
-   ```
-2. Create a `.env` file and add your Hugging Face API token:
-   ```sh
-   HF_TOKEN=your_huggingface_token
-   ```
-3. Ensure `.env` is added to `.gitignore` to prevent accidental commits:
-   ```sh
-   echo .env >> .gitignore
-   ```
-4. Run the application:
-   ```sh
-   streamlit run app.py
-   ```
-5. Upload a PDF file and receive a concise summary.
-6. Download the generated summary for future reference.
+The tests cover text cleaning, chunking, PDF extraction and the two-pass logic. They use a fake model, so they need no download.
 
-## Project Structure
+## Project structure
+
 ```
-Indian-Legal-Document-Summarizer/
-│── app.py               # Main application file
-│── requirements.txt     # Required dependencies
-│── .gitignore           # Ignore sensitive files
-│── .env.example         # Sample environment variables file
-│── README.md            # Project documentation
+app.py                         # Streamlit UI
+summarizer.py                  # PDF text extraction + chunked BART summarisation
+samples/sample_rental_agreement.pdf   # fictional demo document
+scripts/make_sample_pdf.py     # regenerates the sample
+tests/                         # pytest tests
 ```
 
-## Notes
-- Ensure your `.env` file contains a valid Hugging Face token.
-- The model processes only the first 1024 characters of the document for summarization.
-- The summarization process may take some time depending on the document size.
+## Limitations
+
+- BART was trained on news articles. It picks out the key sentences well, but it does not understand legal reasoning and can miss important clauses. Check anything that matters in the original.
+- Scanned PDFs need OCR before they can be summarised.
+- English documents only.
+
+## Tech stack
+
+Python · Hugging Face Transformers · BART (facebook/bart-large-cnn) · PyTorch · pdfplumber · Streamlit · pytest
 
 ## License
-This project is intended for educational and research purposes only. Feel free to use, modify, and share it responsibly.
 
-## Author
-Developed by **Praveen Roy**. Feel free to reach out for improvements or collaborations!
+[PolyForm Noncommercial 1.0.0](LICENSE). Free to use, study and modify for learning and other non-commercial purposes. Commercial use is not allowed without permission. The BART model is provided by Meta/Hugging Face under its own license.
+
+Made by [Praveen Roy](https://github.com/PraveenRoy04).

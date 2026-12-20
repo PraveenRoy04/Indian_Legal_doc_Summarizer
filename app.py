@@ -1,76 +1,52 @@
-import os
-from dotenv import load_dotenv
+"""Streamlit UI for the Indian Legal Document Summarizer."""
+
+from pathlib import Path
+
 import streamlit as st
-import pdfplumber
-from transformers import pipeline
-import asyncio
-import base64
 
-# async loop handling
-try:
-    asyncio.get_running_loop()
-except RuntimeError:
-    asyncio.set_event_loop(asyncio.new_event_loop())
+import summarizer
 
-# Load environment variables from .env file
-load_dotenv()
+SAMPLE_PDF = Path(__file__).parent / "samples" / "sample_rental_agreement.pdf"
 
-# Fetch token
-hf_token = os.getenv("HF_TOKEN")
-
-# CACHE THE SUMMARIZER MODEL
-@st.cache_resource
-def load_summarizer():
-    return pipeline("summarization", model="facebook/bart-large-cnn", token=hf_token)
-
-summarizer = load_summarizer()
-
-# EXTRACT TEXT FROM PDF
-def extract_text_from_pdf(uploaded_file):
-    text = ""
-    with pdfplumber.open(uploaded_file) as pdf:
-        for page in pdf.pages:
-            text += page.extract_text() + "\n"
-    return text if text else "[ERROR] No text found in the PDF. Try another file."
-
-# HTML & CSS STYLING
-st.markdown(
-    """
-    <style>
-        body {background-color: #f4f4f4;}
-        .main {background-color: #ffffff; padding: 20px; border-radius: 10px; box-shadow: 0px 0px 10px rgba(0,0,0,0.1);}
-        h1 {color: #0078FF; text-align: center;}
-        .stButton>button {background-color: #0078FF; color: white; font-size: 18px; padding: 10px; border-radius: 5px;}
-        .stTextInput>div>div>input {border-radius: 5px;}
-    </style>
-    """,
-    unsafe_allow_html=True
+st.set_page_config(page_title="Indian Legal Document Summarizer", page_icon="📜", layout="centered")
+st.title("📜 Indian Legal Document Summarizer")
+st.write(
+    "Upload a legal document (judgment, agreement, notice, act) as a PDF and get a short, "
+    "readable summary. Long documents are summarised section by section."
 )
+st.caption("For understanding documents faster, not legal advice. Always read the original.")
 
-# STREAMLIT UI
-st.markdown("<h1>📜 Indian Legal Document Summarizer</h1>", unsafe_allow_html=True)
-st.write("Upload a legal document in PDF format to generate a concise summary.")
+uploaded = st.file_uploader("PDF document", type="pdf")
+use_sample = st.toggle("Try the sample rental agreement", value=False, disabled=uploaded is not None)
+length = st.radio("Summary length", list(summarizer.LENGTHS), index=1, horizontal=True)
 
-uploaded_file = st.file_uploader("Drag & Drop or Browse", type=["pdf"], help="Upload a PDF file for summarization")
+source = uploaded if uploaded is not None else (SAMPLE_PDF if use_sample else None)
+if source is None:
+    st.info("Upload a PDF or switch on the sample to begin.")
+    st.stop()
 
-if uploaded_file:
-    with st.spinner("Extracting text from PDF..."):
-        text = extract_text_from_pdf(uploaded_file)
-    
-    if text.startswith("[ERROR]"):
-        st.error(text)
-    else:
-        st.success("Text extracted successfully! Generating summary...")
-        with st.spinner("Summarizing..."):
-            summary = summarizer(text[:1024], max_length=200, min_length=50, do_sample=False)[0]['summary_text']
-        
-        st.markdown("### 📝 Summary:")
-        st.info(summary)
+with st.spinner("Extracting text…"):
+    text = summarizer.extract_text(source)
+if not text:
+    st.error("No text found in this PDF. It may be a scanned image; run OCR on it first.")
+    st.stop()
 
-        # Download Button
-        summary_bytes = summary.encode('utf-8')
-        b64 = base64.b64encode(summary_bytes).decode()
-        href = f'<a href = "data:file/txt;base64,{b64}" download = "Summary.txt">📥 Download Summary</a>'
-        st.markdown(href, unsafe_allow_html=True)
+words = len(text.split())
+st.success(f"Extracted {words:,} words.")
+with st.expander("Show extracted text"):
+    st.text(text[:20_000] + ("\n…" if len(text) > 20_000 else ""))
 
-
+if st.button("Summarise", type="primary"):
+    bar = st.progress(0.0, text="Loading model (the first run downloads it)…")
+    try:
+        result = summarizer.summarize(text, length, progress=lambda p: bar.progress(p, text="Summarising…"))
+    except Exception as err:
+        bar.empty()
+        st.error(f"Summarisation failed: {err}")
+        st.stop()
+    bar.empty()
+    st.subheader("📝 Summary")
+    st.write(result.text)
+    st.caption(f"{result.input_tokens:,} tokens in {result.chunks} section(s) → {len(result.text.split())} words")
+    name = Path(getattr(source, "name", str(source))).stem
+    st.download_button("📥 Download summary", result.text, file_name=f"{name}_summary.txt", mime="text/plain")
